@@ -1,0 +1,59 @@
+# The Agentic Research Assistant (../agentic-research-assistant) as a service, using the llama.cpp Q4 server
+# as its chat model. Build and load the image first: ./scripts/build_ara_image.sh
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ara
+  labels:
+    app.kubernetes.io/name: ara
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ara
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ara
+        engine: app
+        variant: ara
+        llm-serving/metrics: "true"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: ara
+          image: ara:local
+          imagePullPolicy: IfNotPresent
+          args: ["serve", "-c", "/app/configs/k8s.yaml"]
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: MPLCONFIGDIR, value: /tmp/matplotlib}
+          ports:
+            - name: http
+              containerPort: 8000
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: config
+              mountPath: /app/configs/k8s.yaml
+              subPath: k8s.yaml
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: ara-config
+        - name: tmp
+          emptyDir: {}

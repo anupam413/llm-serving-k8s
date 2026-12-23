@@ -1,0 +1,17 @@
+# llama.cpp, Qwen2.5-1.5B-Instruct as Q4_K_M GGUF (~1.1 GB): the INT4 CPU variant.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: llm-serving
+nameSuffix: -q4
+resources:
+  - ../../llamacpp
+labels:
+  - pairs:
+      variant: q4
+    includeSelectors: true
+configMapGenerator:
+  - name: llamacpp-model
+    behavior: merge
+    literals:
+      - MODEL_URL=https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf
+      - MODEL_FILE=qwen2.5-1.5b-instruct-q4_k_m.gguf

@@ -1,0 +1,17 @@
+# vLLM, Qwen2.5-1.5B-Instruct in FP16: the full-precision GPU baseline.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: llm-serving
+nameSuffix: -fp16
+resources:
+  - ../../vllm
+labels:
+  - pairs:
+      variant: fp16
+    includeSelectors: true
+patches:
+  - target: {kind: ScaledObject, name: vllm}
+    patch: |-
+      - op: replace
+        path: /spec/triggers/0/metadata/query
+        value: sum(vllm:num_requests_waiting{namespace="llm-serving", variant="fp16"})

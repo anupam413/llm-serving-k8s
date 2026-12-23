@@ -1,0 +1,40 @@
+# CPU laptop (kind cluster): llama.cpp with Qwen2.5-1.5B-Instruct as Q4_K_M vs F16 GGUF.
+#   ./scripts/deploy.sh laptop
+#   ./scripts/port_forward.sh            # Prometheus -> localhost:9090, Grafana -> :3000
+#   (the servers themselves are reached through NodePorts: q4 -> localhost:30081, f16 -> :30082)
+#   servebench sweep -c configs/sweep-laptop.yaml
+# CPU decoding is slow: keep requests short and concurrency low, or a sweep takes hours.
+output_dir: results
+mode: closed
+concurrency: [1, 2, 4]
+workload:
+  input_tokens: 256
+  output_tokens: 64
+  requests_per_level: 12
+  warmup_requests: 1
+slo:
+  ttft_p95_ms: 8000   # loose CPU targets; tighten them on GPU
+  tpot_p95_ms: 250
+prometheus_url: http://localhost:9090
+timeout_s: 900
+endpoints:
+  - name: llamacpp-q4
+    engine: llamacpp
+    quant: q4_k_m
+    base_url: http://localhost:30081/v1
+    model: qwen2.5-1.5b-instruct
+    hardware: laptop-cpu
+  - name: llamacpp-f16
+    engine: llamacpp
+    quant: f16
+    base_url: http://localhost:30082/v1
+    model: qwen2.5-1.5b-instruct
+    hardware: laptop-cpu
+  # Without Kubernetes you can point the same harness at Ollama (ignore_eos is not supported there, so
+  # output lengths vary):
+  # - name: ollama-q4
+  #   engine: other
+  #   quant: q4_k_m
+  #   base_url: http://localhost:11434/v1
+  #   model: qwen2.5:1.5b-instruct
+  #   hardware: laptop-cpu

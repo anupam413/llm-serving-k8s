@@ -1,0 +1,88 @@
+# llama.cpp's OpenAI-compatible server. An init container downloads the GGUF file named in the variant's
+# ConfigMap into a PVC once; the server memory-maps it from there.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llamacpp
+  labels:
+    app.kubernetes.io/name: llamacpp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: llamacpp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: llamacpp
+        engine: llamacpp
+        llm-serving/metrics: "true"
+    spec:
+      terminationGracePeriodSeconds: 30
+      initContainers:
+        - name: fetch-model
+          image: curlimages/curl:8.11.1
+          securityContext:
+            runAsUser: 0  # the PVC directory is root-owned on most local provisioners
+          envFrom:
+            - configMapRef:
+                name: llamacpp-model
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -e
+              if [ -s "/models/${MODEL_FILE}" ]; then echo "model present"; exit 0; fi
+              echo "downloading ${MODEL_URL}"
+              curl -fL --retry 5 --retry-delay 5 -o "/models/${MODEL_FILE}.part" "${MODEL_URL}"
+              mv "/models/${MODEL_FILE}.part" "/models/${MODEL_FILE}"
+          volumeMounts:
+            - name: models
+              mountPath: /models
+      containers:
+        - name: server
+          image: ghcr.io/ggml-org/llama.cpp:server
+          envFrom:
+            - configMapRef:
+                name: llamacpp-model
+          args:
+            - "-m"
+            - "/models/$(MODEL_FILE)"
+            - "--alias"
+            - "$(MODEL_ALIAS)"
+            - "--host"
+            - "0.0.0.0"
+            - "--port"
+            - "8080"
+            - "-c"
+            - "$(CTX_SIZE)"
+            - "--parallel"
+            - "$(PARALLEL)"
+            - "--threads"
+            - "$(THREADS)"
+            - "--metrics"
+            - "--jinja"
+          ports:
+            - name: http
+              containerPort: 8080
+          startupProbe:  # loading a model can take minutes on CPU
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: {cpu: "1500m", memory: 2Gi}
+            limits: {memory: 4Gi}
+          volumeMounts:
+            - name: models
+              mountPath: /models
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: llamacpp-models

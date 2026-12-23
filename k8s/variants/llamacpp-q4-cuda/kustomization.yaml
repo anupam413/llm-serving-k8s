@@ -1,0 +1,41 @@
+# llama.cpp CUDA build, Q4_K_M with every layer on the GPU: the fair llama.cpp entry in the GPU comparison.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: llm-serving
+nameSuffix: -q4-cuda
+resources:
+  - ../../llamacpp
+labels:
+  - pairs:
+      variant: q4-cuda
+    includeSelectors: true
+configMapGenerator:
+  - name: llamacpp-model
+    behavior: merge
+    literals:
+      - PARALLEL=16
+      - CTX_SIZE=32768
+images:
+  - name: ghcr.io/ggml-org/llama.cpp
+    newTag: server-cuda
+patches:
+  - target: {kind: Deployment, name: llamacpp}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: "--n-gpu-layers"
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: "99"
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests: {cpu: "2", memory: 4Gi, nvidia.com/gpu: "1"}
+          limits: {memory: 8Gi, nvidia.com/gpu: "1"}
+      - op: add
+        path: /spec/strategy
+        value: {type: Recreate}
+      - op: add
+        path: /spec/template/spec/tolerations
+        value:
+          - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}

@@ -1,0 +1,12 @@
+# One-node kind cluster. NodePorts 30080-30083 are mapped to localhost so load tests go through the
+# Service (and reach every replica). kubectl port-forward would pin all traffic to a single pod.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: llm-serving
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - {containerPort: 30080, hostPort: 30080, listenAddress: "127.0.0.1"}  # ara
+      - {containerPort: 30081, hostPort: 30081, listenAddress: "127.0.0.1"}  # llamacpp-q4
+      - {containerPort: 30082, hostPort: 30082, listenAddress: "127.0.0.1"}  # llamacpp-f16
+      - {containerPort: 30083, hostPort: 30083, listenAddress: "127.0.0.1"}  # spare

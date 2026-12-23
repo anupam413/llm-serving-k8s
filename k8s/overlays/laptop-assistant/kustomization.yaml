@@ -1,0 +1,17 @@
+# CPU laptop: llama.cpp Q4_K_M serving the Agentic Research Assistant, with monitoring.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - ../../variants/llamacpp-q4
+  - ../../assistant
+  - ../../monitoring
+patches:
+  - target: {kind: Service, name: llamacpp-q4}
+    patch: |-
+      - {op: add, path: /spec/type, value: NodePort}
+      - {op: add, path: /spec/ports/0/nodePort, value: 30081}
+  - target: {kind: Service, name: ara}
+    patch: |-
+      - {op: add, path: /spec/type, value: NodePort}
+      - {op: add, path: /spec/ports/0/nodePort, value: 30080}

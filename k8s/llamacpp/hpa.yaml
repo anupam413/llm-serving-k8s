@@ -1,0 +1,27 @@
+# Scale on CPU. Caveat worth measuring: llama.cpp keeps its threads busy even for one request, so CPU
+# utilization says "busy", not "overloaded". Compare with the queue-depth trigger used for vLLM.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: llamacpp
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: llamacpp
+  minReplicas: 1
+  maxReplicas: 2
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies:
+        - {type: Pods, value: 1, periodSeconds: 30}
+    scaleDown:
+      stabilizationWindowSeconds: 120

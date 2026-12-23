@@ -1,0 +1,17 @@
+# CPU laptop: llama.cpp Q4_K_M vs F16 side by side, plus Prometheus scraping and the Grafana dashboard.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - ../../variants/llamacpp-q4
+  - ../../variants/llamacpp-f16
+  - ../../monitoring
+patches:
+  - target: {kind: Service, name: llamacpp-q4}
+    patch: |-
+      - {op: add, path: /spec/type, value: NodePort}
+      - {op: add, path: /spec/ports/0/nodePort, value: 30081}
+  - target: {kind: Service, name: llamacpp-f16}
+    patch: |-
+      - {op: add, path: /spec/type, value: NodePort}
+      - {op: add, path: /spec/ports/0/nodePort, value: 30082}

@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deployment.yaml
+  - service.yaml
+  - pvc.yaml
+  - hpa.yaml
+configMapGenerator:
+  - name: llamacpp-model
+    literals:
+      - MODEL_URL=https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf
+      - MODEL_FILE=qwen2.5-1.5b-instruct-q4_k_m.gguf
+      - MODEL_ALIAS=qwen2.5-1.5b-instruct
+      - CTX_SIZE=8192
+      - PARALLEL=4
+      - THREADS=4

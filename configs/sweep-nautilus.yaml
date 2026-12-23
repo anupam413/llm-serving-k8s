@@ -1,0 +1,37 @@
+# Nautilus: vLLM FP16 vs vLLM AWQ-INT4 vs llama.cpp Q4_K_M (CUDA), one engine at a time on the same GPU, measured
+# from inside the job's pod (nautilus/bench-job.yaml). So base_url is localhost: each engine has its own port, and
+# the job runs the engines in this order.
+#   export NRP_NAMESPACE=<your namespace>
+#   ./nautilus/run.sh submit
+# Nautilus is free for research use. To quote a cost per 1M tokens, set nautilus-gpu in configs/pricing.yaml to
+# the on-demand price of a cloud VM with the same GPU, and say that is what the number assumes.
+output_dir: results
+mode: closed
+concurrency: [1, 4, 8, 16, 32, 64]
+workload:
+  input_tokens: 512
+  output_tokens: 256
+  requests_per_level: 128
+  warmup_requests: 4
+slo:
+  ttft_p95_ms: 1000
+  tpot_p95_ms: 50
+endpoints:
+  - name: vllm-fp16
+    engine: vllm
+    quant: fp16
+    base_url: http://127.0.0.1:8000/v1
+    model: qwen2.5-1.5b-instruct
+    hardware: nautilus-gpu
+  - name: vllm-awq
+    engine: vllm
+    quant: awq-int4
+    base_url: http://127.0.0.1:8001/v1
+    model: qwen2.5-1.5b-instruct
+    hardware: nautilus-gpu
+  - name: llamacpp-q4-cuda
+    engine: llamacpp
+    quant: q4_k_m
+    base_url: http://127.0.0.1:8080/v1
+    model: qwen2.5-1.5b-instruct
+    hardware: nautilus-gpu

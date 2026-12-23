@@ -1,0 +1,11 @@
+# ReadWriteOnce: replicas share it only while they run on the same node (true on a one-node kind cluster).
+# On a multi-node cluster use a ReadWriteMany class or bake the model into the image.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: llamacpp-models
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 6Gi

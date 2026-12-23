@@ -1,0 +1,21 @@
+# Hourly price per hardware type, used for cost per 1M output tokens.
+# Fill in the current price from your provider before quoting a number. A null price -> cost shown as n/a.
+hardware:
+  laptop-cpu:
+    usd_per_hour: 0.0068
+    note: "laptop-cpu = electricity only: ~45 W under load x $0.15/kWh. Excludes the laptop's purchase price."
+  gpu-t4:
+    usd_per_hour: null
+    note: "gpu-t4: set the on-demand price of your cloud's T4 instance (whole VM, not just the GPU)."
+  gpu-l4:
+    usd_per_hour: null
+    note: "gpu-l4: set the on-demand price of your cloud's L4 instance (whole VM, not just the GPU)."
+  gpu-a10g:
+    usd_per_hour: null
+    note: "gpu-a10g: set the on-demand price of your cloud's A10G instance (whole VM, not just the GPU)."
+  nautilus-gpu:
+    usd_per_hour: null
+    note: "nautilus-gpu: Nautilus is free for research. Set the on-demand price of a cloud VM with the same GPU (NRP_GPU) to quote a comparable cost."
+  fake:
+    usd_per_hour: 1.0
+    note: "fake = an arbitrary $1/h so the harness tests exercise the cost math. Not a real price."

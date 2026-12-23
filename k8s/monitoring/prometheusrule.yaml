@@ -1,0 +1,46 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: llm-serving
+spec:
+  groups:
+    - name: llm-serving.recording
+      interval: 15s
+      rules:
+        - record: llm:output_tokens_per_second:rate1m
+          expr: |
+            sum by (engine, variant) (rate(llamacpp:tokens_predicted_total[1m]))
+            or sum by (engine, variant) (rate(vllm:generation_tokens_total[1m]))
+        - record: llm:queue_depth
+          expr: |
+            sum by (engine, variant) (llamacpp:requests_deferred)
+            or sum by (engine, variant) (vllm:num_requests_waiting)
+        - record: llm:vllm_ttft_seconds:p95_5m
+          expr: histogram_quantile(0.95, sum by (le, variant) (rate(vllm:time_to_first_token_seconds_bucket[5m])))
+        - record: ara:request_latency_seconds:p95_5m
+          expr: histogram_quantile(0.95, sum by (le, endpoint) (rate(ara_request_latency_seconds_bucket[5m])))
+    - name: llm-serving.alerts
+      rules:
+        - alert: LLMQueueBacklog
+          expr: llm:queue_depth > 8
+          for: 2m
+          labels: {severity: warning}
+          annotations:
+            summary: "{{ $labels.variant }} has {{ $value }} requests waiting for more than 2 minutes"
+        - alert: LLMHighTTFT
+          expr: llm:vllm_ttft_seconds:p95_5m > 2
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: "p95 time to first token of {{ $labels.variant }} is {{ $value | humanizeDuration }}"
+        - alert: LLMServerRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="llm-serving"}[15m]) > 2
+          labels: {severity: critical}
+          annotations:
+            summary: "{{ $labels.pod }} restarted {{ $value }} times in 15 minutes (OOM or failed probe?)"
+        - alert: ARAGuardrailSpike
+          expr: sum(rate(ara_guardrail_events_total[5m])) > 1
+          for: 5m
+          labels: {severity: info}
+          annotations:
+            summary: "ARA guardrails are firing more than once per second: possible attack traffic"

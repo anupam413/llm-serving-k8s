@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: ara
+  labels:
+    app.kubernetes.io/name: ara
+spec:
+  selector:
+    app.kubernetes.io/name: ara
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

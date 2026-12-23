@@ -1,0 +1,23 @@
+# vLLM, the official AWQ INT4 checkpoint of the same model (vLLM detects the AWQ format from its config).
+# To quantize a model yourself instead, see scripts/quantize_gptq.py.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: llm-serving
+nameSuffix: -awq
+resources:
+  - ../../vllm
+labels:
+  - pairs:
+      variant: awq
+    includeSelectors: true
+configMapGenerator:
+  - name: vllm-model
+    behavior: merge
+    literals:
+      - MODEL_ID=Qwen/Qwen2.5-1.5B-Instruct-AWQ
+patches:
+  - target: {kind: ScaledObject, name: vllm}
+    patch: |-
+      - op: replace
+        path: /spec/triggers/0/metadata/query
+        value: sum(vllm:num_requests_waiting{namespace="llm-serving", variant="awq"})

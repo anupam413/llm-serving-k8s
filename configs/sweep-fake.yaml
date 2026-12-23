@@ -1,0 +1,27 @@
+# Dry run with no model and no cluster: two in-process fake engines with different latency models stand in
+# for a quantized and a full-precision server. Output is a SIMULATION that tests the harness.
+#   servebench sweep -c configs/sweep-fake.yaml
+output_dir: results
+mode: closed
+concurrency: [1, 2, 4, 8]
+workload:
+  input_tokens: 256
+  output_tokens: 32
+  requests_per_level: 16
+  warmup_requests: 1
+slo:
+  ttft_p95_ms: 500
+  tpot_p95_ms: 60
+endpoints:
+  - name: fake-q4
+    engine: fake
+    quant: q4-sim
+    model: fake-q4
+    hardware: fake
+    fake: {ttft_ms: 30, prefill_tps: 6000, decode_tps: 60, batch_slowdown: 0.10, max_batch: 4}
+  - name: fake-f16
+    engine: fake
+    quant: f16-sim
+    model: fake-f16
+    hardware: fake
+    fake: {ttft_ms: 60, prefill_tps: 3000, decode_tps: 30, batch_slowdown: 0.10, max_batch: 4}

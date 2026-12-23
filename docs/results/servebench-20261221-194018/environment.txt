@@ -1,0 +1,4 @@
+run servebench-20261221-194018  node gpu-12.nrp.mghpcc.org  2026-12-22T02:07:16Z
+vllm-fp16  gpu NVIDIA A10, 620.70.10, 23028 MiB  measured
+vllm-awq  gpu NVIDIA A10, 620.70.10, 23028 MiB  measured
+llamacpp-q4-cuda  gpu NVIDIA A10, 620.70.10, 23028 MiB  measured

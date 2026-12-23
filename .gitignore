@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+/results/
+models/
+llama.cpp/
+*.gguf
+*.pyc
+
+logs/

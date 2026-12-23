@@ -1,0 +1,21 @@
+# Scrape every pod labeled llm-serving/metrics="true" on its "http" port, and copy its engine / variant /
+# app labels onto the series so dashboards can split by them.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: llm-serving
+spec:
+  selector:
+    matchLabels:
+      llm-serving/metrics: "true"
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+      interval: 5s
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_label_engine]
+          targetLabel: engine
+        - sourceLabels: [__meta_kubernetes_pod_label_variant]
+          targetLabel: variant
+        - sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+          targetLabel: app

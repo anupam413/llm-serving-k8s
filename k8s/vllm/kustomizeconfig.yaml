@@ -1,0 +1,7 @@
+# Teach kustomize that ScaledObject.spec.scaleTargetRef.name refers to a Deployment, so name suffixes
+# added by the variants are applied there too.
+nameReference:
+  - kind: Deployment
+    fieldSpecs:
+      - kind: ScaledObject
+        path: spec/scaleTargetRef/name

@@ -1,0 +1,192 @@
+# The GPU comparison as one Nautilus job: vLLM FP16, vLLM AWQ-INT4 and llama.cpp Q4_K_M (CUDA), one after another on
+# the same GPU, each measured from inside the pod over localhost.
+#  - The engines are init containers, which Kubernetes runs one at a time, in order: each has the pod's GPU to itself.
+#  - The load generator, nautilus/engines.py, is a native sidecar. It starts first, measures each engine once its
+#    server answers, and leaves a DONE (or SKIPPED) marker in the engine's results folder on the shared volume. The
+#    engine's container then stops its server and exits, and the next engine starts. A retry skips measured engines.
+#  - The main container prints the summary once all of that is over; then the pod, and its GPU, are released.
+# nautilus/run.sh fills in the __PLACEHOLDERS__ and ships the code in a ConfigMap named after the run. Weights are
+# cached and results written on the shared volume (cache/, state/servebench/), so `run.sh fetch` can copy them back.
+# The engines' settings are those of the kind setup (k8s/vllm, k8s/llamacpp, k8s/variants): tests/test_nautilus.py.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: __RUN_ID__
+  namespace: __NAMESPACE__
+  labels: {app.kubernetes.io/name: servebench, app.kubernetes.io/part-of: cv-projects}
+spec:
+  backoffLimit: 1                  # one retry, which skips the engines already measured
+  ttlSecondsAfterFinished: 604800  # the finished job and its log stay for 7 days
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: servebench, app.kubernetes.io/part-of: cv-projects}
+    spec:
+      # Counted from when a node takes the pod: time spent waiting for a free GPU does not count.
+      activeDeadlineSeconds: 21600  # 6 h
+      restartPolicy: Never
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - __GPU_MATCH__
+      initContainers:
+        - name: bench
+          image: python:3.12-slim
+          restartPolicy: Always        # native sidecar (Kubernetes >= 1.29)
+          env:
+            - {name: RUN_ID, value: "__RUN_ID__"}
+            - {name: NODE_NAME, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}
+            - {name: PIP_CACHE_DIR, value: /data/cache/pip}
+            - {name: PYTHONUNBUFFERED, value: "1"}
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              state=/data/state/servebench
+              mkdir -p "$state/results" "$state/nautilus/logs"
+              mkdir -p /work/llm-serving-k8s && cd /work/llm-serving-k8s
+              tar xzf /code/code.tgz
+              source /code/run.env
+              rm -rf results && ln -s "$state/results" results
+              echo "run $RUN_ID on node $NODE_NAME, $(date -u +%FT%TZ): installing servebench"
+              pip install --quiet --root-user-action=ignore .
+              python nautilus/engines.py configs/sweep-nautilus.yaml "$RUN_ID" "${ARGS[@]}" --ready-file /tmp/ready \
+                2>&1 | tee -a "$state/nautilus/logs/$RUN_ID.log"
+          startupProbe:                # the engines start once the engines not chosen are marked
+            exec: {command: ["test", "-e", "/tmp/ready"]}
+            periodSeconds: 5
+            failureThreshold: 720      # 1 h: the first pip install fills the shared cache
+          resources:
+            requests: {cpu: "2", memory: 4Gi}
+            limits: {cpu: "2", memory: 4Gi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: code, mountPath: /code}
+
+        - name: fetch-gguf             # llama.cpp's weights, downloaded once onto the shared volume
+          image: curlimages/curl:8.11.1
+          securityContext: {runAsUser: 0}  # the volume's folders belong to root
+          env:
+            - {name: RUN_ID, value: "__RUN_ID__"}
+            - name: URL
+              value: https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf
+            - {name: FILE, value: /data/cache/gguf/qwen2.5-1.5b-instruct-q4_k_m.gguf}
+          command: ["sh", "-c"]
+          args:
+            - |
+              out=/data/state/servebench/results/$RUN_ID-llamacpp-q4-cuda
+              if [ -e "$out/DONE" ] || [ -e "$out/SKIPPED" ] || [ -s "$FILE" ]; then exit 0; fi
+              mkdir -p "${FILE%/*}"
+              if curl -fL --retry 5 --retry-delay 5 -o "$FILE.part" "$URL"; then mv "$FILE.part" "$FILE"
+              else mkdir -p "$out"; echo "the GGUF download failed: $URL" >"$out/SKIPPED"; fi
+          resources:
+            requests: {cpu: "1", memory: 1Gi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts: [{name: data, mountPath: /data}]
+
+        # The engines, in the order of configs/sweep-nautilus.yaml. Each runs its server ("$@") until engines.py has
+        # measured it, then stops it so the next engine gets the GPU. A server that exits early marks its engine
+        # SKIPPED, and the run goes on. The server's output also goes to nautilus/logs/<run>-<engine>.log.
+        - name: vllm-fp16
+          image: vllm/vllm-openai@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56  # first A10 run
+          env:
+            - {name: RUN_ID, value: "__RUN_ID__"}
+            - {name: ENGINE, value: vllm-fp16}
+            - {name: HF_HOME, value: /data/cache/hf}
+          command:
+            - bash
+            - -c
+            - &engine |
+              set -u
+              state="${STATE:-/data/state/servebench}"
+              out="$state/results/$RUN_ID-$ENGINE" log="$state/nautilus/logs/$RUN_ID-$ENGINE.log"
+              for m in DONE SKIPPED; do
+                if [ -e "$out/$m" ]; then echo "$ENGINE: $m already, not starting it"; exit 0; fi
+              done
+              mkdir -p "$out" "${log%/*}"
+              nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader >"$out/gpu.txt" 2>/dev/null \
+                || rm -f "$out/gpu.txt"
+              "$@" > >(tee -a "$log") 2>&1 &
+              pid=$!
+              until [ -e "$out/DONE" ] || [ -e "$out/SKIPPED" ]; do
+                if ! kill -0 "$pid" 2>/dev/null; then
+                  wait "$pid"; rc=$?
+                  echo "the server exited with status $rc before it was measured; its log: nautilus/logs/$RUN_ID-$ENGINE.log" \
+                    >"$out/SKIPPED"
+                  cat "$out/SKIPPED" >&2
+                  exit 0  # the next engine still runs
+                fi
+                sleep "${POLL_S:-5}"
+              done
+              echo "$ENGINE: measured, stopping the server"
+              kill "$pid" 2>/dev/null
+              wait "$pid" 2>/dev/null
+              exit 0
+            - engine
+          args: ["python3", "-m", "vllm.entrypoints.openai.api_server", "--model", "Qwen/Qwen2.5-1.5B-Instruct",
+                 "--served-model-name", "qwen2.5-1.5b-instruct", "--host", "127.0.0.1", "--port", "8000",
+                 "--dtype", "half", "--max-model-len", "4096", "--gpu-memory-utilization", "0.90"]
+          resources:
+            requests: {cpu: "4", memory: 16Gi, nvidia.com/gpu: "1"}
+            limits: {cpu: "4", memory: 16Gi, nvidia.com/gpu: "1"}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: dshm, mountPath: /dev/shm}
+
+        - name: vllm-awq
+          image: vllm/vllm-openai@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56
+          env:
+            - {name: RUN_ID, value: "__RUN_ID__"}
+            - {name: ENGINE, value: vllm-awq}
+            - {name: HF_HOME, value: /data/cache/hf}
+          command: [bash, -c, *engine, engine]
+          args: ["python3", "-m", "vllm.entrypoints.openai.api_server", "--model", "Qwen/Qwen2.5-1.5B-Instruct-AWQ",
+                 "--served-model-name", "qwen2.5-1.5b-instruct", "--host", "127.0.0.1", "--port", "8001",
+                 "--dtype", "half", "--max-model-len", "4096", "--gpu-memory-utilization", "0.90"]
+          resources:
+            requests: {cpu: "4", memory: 16Gi, nvidia.com/gpu: "1"}
+            limits: {cpu: "4", memory: 16Gi, nvidia.com/gpu: "1"}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: dshm, mountPath: /dev/shm}
+
+        - name: llamacpp-q4-cuda
+          image: ghcr.io/ggml-org/llama.cpp:server-cuda
+          env:
+            - {name: RUN_ID, value: "__RUN_ID__"}
+            - {name: ENGINE, value: llamacpp-q4-cuda}
+          command: [bash, -c, *engine, engine]
+          args: ["/app/llama-server", "-m", "/data/cache/gguf/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+                 "--alias", "qwen2.5-1.5b-instruct", "--host", "127.0.0.1", "--port", "8080", "-c", "32768",
+                 "--parallel", "16", "--threads", "4", "--metrics", "--jinja", "--n-gpu-layers", "99"]
+          resources:
+            requests: {cpu: "4", memory: 8Gi, nvidia.com/gpu: "1"}
+            limits: {cpu: "4", memory: 8Gi, nvidia.com/gpu: "1"}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+
+      containers:
+        - name: summary
+          image: python:3.12-slim
+          env:
+            - {name: RUN_ID, value: "__RUN_ID__"}
+          command: ["bash", "-c"]
+          args:
+            - |
+              r=/data/state/servebench/results/$RUN_ID
+              for _ in $(seq 120); do { [ -e "$r.finished" ] || [ -e "$r.failed" ]; } && break; sleep 5; done
+              if [ -e "$r.finished" ]; then cat "$r.finished"; exit 0; fi
+              cat "$r.failed" 2>/dev/null || echo "no summary from the bench sidecar within 10 minutes: ./nautilus/run.sh logs"
+              exit 1
+          resources:
+            requests: {cpu: "1", memory: 1Gi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: __PVC__}
+        - name: code
+          configMap: {name: __RUN_ID__}
+        - name: dshm
+          emptyDir: {medium: Memory, sizeLimit: 2Gi}
